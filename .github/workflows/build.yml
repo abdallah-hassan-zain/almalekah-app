@@ -1,8 +1,31 @@
 name: Build APK
 
+# ============================================================
+# عشان تعمل تطبيق لأي متجر:
+#   Actions ← Build APK ← Run workflow
+#   حط رابط المتجر واسم التطبيق، واضغط Run workflow
+# بعد حوالي 7 دقايق التطبيق هيكون في صفحة Releases
+# ============================================================
+
 on:
-  push:
   workflow_dispatch:
+    inputs:
+      store_url:
+        description: "رابط المتجر (مثال: https://example.com/)"
+        required: true
+      app_name:
+        description: "اسم التطبيق اللي هيظهر على الموبايل"
+        required: true
+      brand_color:
+        description: "لون المتجر Hex (اختياري)"
+        required: false
+        default: "#AED8E0"
+      icon_url:
+        description: "رابط صورة اللوجو PNG مربع 1024×1024 (اختياري)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
 
 permissions:
   contents: write
@@ -10,6 +33,11 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
+    env:
+      STORE_URL: ${{ inputs.store_url || 'https://almalekah-1999.com/' }}
+      APP_NAME: ${{ inputs.app_name || 'متجر الملكة' }}
+      BRAND_COLOR: ${{ inputs.brand_color || '#AED8E0' }}
+      ICON_URL: ${{ inputs.icon_url || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,11 +50,69 @@ jobs:
         with:
           channel: stable
 
+      - name: Work out app id from the store link
+        run: |
+          SLUG=$(python3 - <<'PY'
+          import os, re
+          from urllib.parse import urlparse
+          host = urlparse(os.environ["STORE_URL"]).hostname or "store"
+          host = re.sub(r"^www\.", "", host.lower())
+          parts = host.split(".")
+          base = ".".join(parts[:-1]) if len(parts) > 1 else host
+          slug = re.sub(r"[^a-z0-9]", "", base) or "store"
+          if slug[0].isdigit():
+              slug = "s" + slug
+          print(slug)
+          PY
+          )
+          echo "SLUG=$SLUG" >> "$GITHUB_ENV"
+          echo "Store: $STORE_URL  |  Name: $APP_NAME  |  Slug: $SLUG"
+
       - name: Complete project files
         run: flutter create --org com.almalekah --project-name almalekah --platforms android,ios .
 
+      - name: Set app name, id and colors
+        run: |
+          python3 - <<'PY'
+          import os, re, glob
+          name = os.environ["APP_NAME"].replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
+          slug = os.environ["SLUG"]
+          color = os.environ["BRAND_COLOR"].strip()
+          if not color.startswith("#"):
+              color = "#" + color
+
+          # اسم التطبيق على أندرويد
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          s = re.sub(r'android:label="[^"]*"', f'android:label="{name}"', s, count=1)
+          open(p, "w", encoding="utf-8").write(s)
+
+          # اسم التطبيق على آيفون
+          p = "ios/Runner/Info.plist"
+          s = open(p, encoding="utf-8").read()
+          s = re.sub(r"(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)", rf"\g<1>{name}\g<2>", s)
+          open(p, "w", encoding="utf-8").write(s)
+
+          # رقم مميز لكل متجر عشان كذا تطبيق يتسطّبوا جنب بعض
+          for p in glob.glob("android/app/build.gradle*"):
+              s = open(p, encoding="utf-8").read()
+              s = re.sub(r'applicationId\s*=?\s*"[^"]*"', f'applicationId = "com.storeapp.{slug}"', s)
+              open(p, "w", encoding="utf-8").write(s)
+
+          # لون شاشة البداية والأيقونة
+          p = "pubspec.yaml"
+          s = open(p, encoding="utf-8").read().replace("#AED8E0", color.upper())
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
       - name: Get packages
         run: flutter pub get
+
+      - name: Download logo (if a link was given)
+        if: env.ICON_URL != ''
+        run: |
+          mkdir -p assets
+          curl -fsSL "$ICON_URL" -o assets/icon.png
 
       - name: App icon & splash (if assets/icon.png exists)
         run: |
@@ -36,21 +122,25 @@ jobs:
           fi
 
       - name: Build APK
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release \
+            --dart-define=STORE_URL="$STORE_URL" \
+            --dart-define=APP_NAME="$APP_NAME" \
+            --dart-define=BRAND_COLOR="$BRAND_COLOR"
+          cp build/app/outputs/flutter-apk/app-release.apk "$SLUG.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: almalekah-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
-
-      - name: Rename APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk almalekah.apk
+          name: ${{ env.SLUG }}-apk
+          path: ${{ env.SLUG }}.apk
 
       - name: Publish release (direct APK download)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: متجر الملكة v1.0.${{ github.run_number }}
-          body: "حمّل ملف almalekah.apk واضغط عليه من موبايل أندرويد عشان تسطّبه."
-          files: almalekah.apk
-          make_latest: true
+          tag_name: ${{ env.SLUG }}
+          name: ${{ env.APP_NAME }}
+          body: |
+            تطبيق ${{ env.APP_NAME }} لـ ${{ env.STORE_URL }}
+            حمّل ملف ${{ env.SLUG }}.apk من موبايل أندرويد واضغط عليه عشان تسطّبه.
+          files: ${{ env.SLUG }}.apk
+          make_latest: false
