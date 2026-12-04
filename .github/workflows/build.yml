@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -39,3 +42,15 @@ jobs:
         with:
           name: almalekah-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Rename APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk almalekah.apk
+
+      - name: Publish release (direct APK download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: متجر الملكة v1.0.${{ github.run_number }}
+          body: "حمّل ملف almalekah.apk واضغط عليه من موبايل أندرويد عشان تسطّبه."
+          files: almalekah.apk
+          make_latest: true
