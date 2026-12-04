@@ -1,10 +1,15 @@
-name: Build APK
+name: Build App
 
 # ============================================================
 # عشان تعمل تطبيق لأي متجر:
-#   Actions ← Build APK ← Run workflow
+#   Actions ← Build App ← Run workflow
 #   حط رابط المتجر واسم التطبيق، واضغط Run workflow
-# بعد حوالي 7 دقايق التطبيق هيكون في صفحة Releases
+#
+# أندرويد: بيطلع APK (للتجربة) و AAB (للرفع على Google Play)
+#          في صفحة Releases.
+# آيفون:   لو Secrets بتاعة Apple متحطوطة، بيترفع على TestFlight
+#          في App Store Connect لوحده. لو مش متحطوطة، بيتأكد بس
+#          إن نسخة الآيفون بتتبني من غير أخطاء.
 # ============================================================
 
 on:
@@ -30,14 +35,22 @@ on:
 permissions:
   contents: write
 
+env:
+  STORE_URL: ${{ inputs.store_url || 'https://almalekah-1999.com/' }}
+  APP_NAME: ${{ inputs.app_name || 'متجر الملكة' }}
+  BRAND_COLOR: ${{ inputs.brand_color || '#AED8E0' }}
+  ICON_URL: ${{ inputs.icon_url || '' }}
+  BUILD_NUMBER: ${{ github.run_number }}
+
 jobs:
+  # ------------------------------------------------------------
   android:
     runs-on: ubuntu-latest
     env:
-      STORE_URL: ${{ inputs.store_url || 'https://almalekah-1999.com/' }}
-      APP_NAME: ${{ inputs.app_name || 'متجر الملكة' }}
-      BRAND_COLOR: ${{ inputs.brand_color || '#AED8E0' }}
-      ICON_URL: ${{ inputs.icon_url || '' }}
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,60 +63,23 @@ jobs:
         with:
           channel: stable
 
-      - name: Work out app id from the store link
-        run: |
-          SLUG=$(python3 - <<'PY'
-          import os, re
-          from urllib.parse import urlparse
-          host = urlparse(os.environ["STORE_URL"]).hostname or "store"
-          host = re.sub(r"^www\.", "", host.lower())
-          parts = host.split(".")
-          base = ".".join(parts[:-1]) if len(parts) > 1 else host
-          slug = re.sub(r"[^a-z0-9]", "", base) or "store"
-          if slug[0].isdigit():
-              slug = "s" + slug
-          print(slug)
-          PY
-          )
-          echo "SLUG=$SLUG" >> "$GITHUB_ENV"
-          echo "Store: $STORE_URL  |  Name: $APP_NAME  |  Slug: $SLUG"
-
       - name: Complete project files
         run: flutter create --org com.almalekah --project-name almalekah --platforms android,ios .
 
       - name: Set app name, id and colors
+        run: python3 tool/configure.py
+
+      - name: Google Play signing key (if the secrets are set)
+        if: env.KEYSTORE_B64 != ''
         run: |
-          python3 - <<'PY'
-          import os, re, glob
-          name = os.environ["APP_NAME"].replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
-          slug = os.environ["SLUG"]
-          color = os.environ["BRAND_COLOR"].strip()
-          if not color.startswith("#"):
-              color = "#" + color
-
-          # اسم التطبيق على أندرويد
-          p = "android/app/src/main/AndroidManifest.xml"
-          s = open(p, encoding="utf-8").read()
-          s = re.sub(r'android:label="[^"]*"', f'android:label="{name}"', s, count=1)
-          open(p, "w", encoding="utf-8").write(s)
-
-          # اسم التطبيق على آيفون
-          p = "ios/Runner/Info.plist"
-          s = open(p, encoding="utf-8").read()
-          s = re.sub(r"(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)", rf"\g<1>{name}\g<2>", s)
-          open(p, "w", encoding="utf-8").write(s)
-
-          # رقم مميز لكل متجر عشان كذا تطبيق يتسطّبوا جنب بعض
-          for p in glob.glob("android/app/build.gradle*"):
-              s = open(p, encoding="utf-8").read()
-              s = re.sub(r'applicationId\s*=?\s*"[^"]*"', f'applicationId = "com.storeapp.{slug}"', s)
-              open(p, "w", encoding="utf-8").write(s)
-
-          # لون شاشة البداية والأيقونة
-          p = "pubspec.yaml"
-          s = open(p, encoding="utf-8").read().replace("#AED8E0", color.upper())
-          open(p, "w", encoding="utf-8").write(s)
-          PY
+          echo "$KEYSTORE_B64" | base64 -d > android/app/upload-keystore.jks
+          cat > android/key.properties <<EOF
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+          python3 tool/android_signing.py
 
       - name: Get packages
         run: flutter pub get
@@ -121,26 +97,111 @@ jobs:
             dart run flutter_native_splash:create
           fi
 
-      - name: Build APK
+      - name: Build APK + AAB
         run: |
-          flutter build apk --release \
-            --dart-define=STORE_URL="$STORE_URL" \
-            --dart-define=APP_NAME="$APP_NAME" \
-            --dart-define=BRAND_COLOR="$BRAND_COLOR"
+          flutter build apk --release --build-number=$BUILD_NUMBER \
+            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR"
+          flutter build appbundle --release --build-number=$BUILD_NUMBER \
+            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR"
           cp build/app/outputs/flutter-apk/app-release.apk "$SLUG.apk"
+          cp build/app/outputs/bundle/release/app-release.aab "$SLUG.aab"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.SLUG }}-apk
-          path: ${{ env.SLUG }}.apk
+          name: ${{ env.SLUG }}-android
+          path: |
+            ${{ env.SLUG }}.apk
+            ${{ env.SLUG }}.aab
 
-      - name: Publish release (direct APK download)
+      - name: Publish release (direct download)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.SLUG }}
           name: ${{ env.APP_NAME }}
           body: |
             تطبيق ${{ env.APP_NAME }} لـ ${{ env.STORE_URL }}
-            حمّل ملف ${{ env.SLUG }}.apk من موبايل أندرويد واضغط عليه عشان تسطّبه.
-          files: ${{ env.SLUG }}.apk
+            - ${{ env.SLUG }}.apk: للتسطيب على أي موبايل أندرويد على طول
+            - ${{ env.SLUG }}.aab: الملف اللي بيترفع على Google Play Console
+          files: |
+            ${{ env.SLUG }}.apk
+            ${{ env.SLUG }}.aab
           make_latest: false
+
+  # ------------------------------------------------------------
+  ios:
+    runs-on: macos-latest
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Complete project files
+        run: flutter create --org com.almalekah --project-name almalekah --platforms android,ios .
+
+      - name: Set app name, id and colors
+        run: python3 tool/configure.py
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Download logo (if a link was given)
+        if: env.ICON_URL != ''
+        run: |
+          mkdir -p assets
+          curl -fsSL "$ICON_URL" -o assets/icon.png
+
+      - name: App icon & splash (if assets/icon.png exists)
+        run: |
+          if [ -f assets/icon.png ]; then
+            dart run flutter_launcher_icons
+            dart run flutter_native_splash:create
+          fi
+
+      - name: Build iOS (check, no signing)
+        run: |
+          flutter build ios --release --no-codesign --build-number=$BUILD_NUMBER \
+            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR"
+
+      - name: Sign and upload to TestFlight (if the Apple secrets are set)
+        if: env.ASC_KEY_P8 != '' && env.APPLE_TEAM_ID != ''
+        run: |
+          mkdir -p ~/private_keys
+          KEY_PATH=~/private_keys/AuthKey_$ASC_KEY_ID.p8
+          printf '%s' "$ASC_KEY_P8" > "$KEY_PATH"
+
+          AUTH="-allowProvisioningUpdates -authenticationKeyPath $KEY_PATH -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
+
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner \
+            -configuration Release -sdk iphoneos \
+            -archivePath build/Runner.xcarchive \
+            DEVELOPMENT_TEAM=$APPLE_TEAM_ID CODE_SIGN_STYLE=Automatic \
+            $AUTH archive
+
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath build/Runner.xcarchive \
+            -exportOptionsPlist build/ExportOptions.plist \
+            -exportPath build/ipa \
+            $AUTH
+
+          echo "Uploaded $BUNDLE_ID build $BUILD_NUMBER to App Store Connect / TestFlight"
