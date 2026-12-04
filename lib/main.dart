@@ -5,11 +5,46 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
-/// رابط المتجر
-const String kHomeUrl = 'https://almalekah-1999.com/';
+// ================== إعدادات التطبيق ==================
+// لو بتعمل التطبيق من GitHub (Run workflow) مش محتاج تغيّر حاجة هنا:
+// القيم بتتبعت أوتوماتيك من الفورم.
+// لو بتبني على جهازك، غيّر القيم الافتراضية (defaultValue) هنا.
 
-/// لون المتجر
-const Color kBrandColor = Color(0xFFAED8E0);
+/// رابط المتجر
+const String kHomeUrl = String.fromEnvironment(
+  'STORE_URL',
+  defaultValue: 'https://almalekah-1999.com/',
+);
+
+/// اسم التطبيق
+const String kAppName = String.fromEnvironment(
+  'APP_NAME',
+  defaultValue: 'متجر الملكة',
+);
+
+/// لون المتجر (Hex)
+const String kBrandHex = String.fromEnvironment(
+  'BRAND_COLOR',
+  defaultValue: '#AED8E0',
+);
+// ======================================================
+
+Color _parseHex(String hex) {
+  var h = hex.trim().replaceAll('#', '');
+  if (h.length == 6) h = 'FF$h';
+  return Color(int.tryParse(h, radix: 16) ?? 0xFFAED8E0);
+}
+
+final Color kBrandColor = _parseHex(kBrandHex);
+
+/// لون أغمق من لون المتجر للزراير وشريط التحميل
+final Color kAccentColor = () {
+  final hsl = HSLColor.fromColor(kBrandColor);
+  return hsl.withLightness((hsl.lightness * 0.6).clamp(0.0, 1.0)).toColor();
+}();
+
+/// لون أيقونات شريط الحالة حسب فتاحة لون المتجر
+final bool kBrandIsLight = kBrandColor.computeLuminance() > 0.5;
 
 /// المواقع دي تفتح في تطبيقاتها برا (واتساب، انستجرام، ...)
 const List<String> kExternalHosts = [
@@ -39,10 +74,10 @@ const List<String> kExternalHosts = [
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
+  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
     statusBarColor: kBrandColor,
-    statusBarIconBrightness: Brightness.dark,
-    statusBarBrightness: Brightness.light,
+    statusBarIconBrightness: kBrandIsLight ? Brightness.dark : Brightness.light,
+    statusBarBrightness: kBrandIsLight ? Brightness.light : Brightness.dark,
   ));
   runApp(const AlmalekahApp());
 }
@@ -53,7 +88,7 @@ class AlmalekahApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'متجر الملكة',
+      title: kAppName,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: kBrandColor),
@@ -207,7 +242,7 @@ class _StorePageState extends State<StorePage> {
                     value: _progress / 100,
                     minHeight: 3,
                     backgroundColor: Colors.transparent,
-                    color: const Color(0xFF5BA4B3),
+                    color: kAccentColor,
                   ),
 
                 // أول تحميل: شاشة بلون المتجر
@@ -242,7 +277,7 @@ class _OfflineView extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.wifi_off_rounded, size: 72, color: Color(0xFF5BA4B3)),
+          Icon(Icons.wifi_off_rounded, size: 72, color: kAccentColor),
           const SizedBox(height: 20),
           const Text(
             'لا يوجد اتصال بالإنترنت',
@@ -250,7 +285,7 @@ class _OfflineView extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const Text(
-            'تأكدي من الاتصال وحاولي مرة أخرى',
+            'تأكد من الاتصال بالإنترنت وحاول مرة أخرى',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 15, color: Colors.black54),
           ),
@@ -260,7 +295,7 @@ class _OfflineView extends StatelessWidget {
             icon: const Icon(Icons.refresh),
             label: const Text('إعادة المحاولة'),
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF5BA4B3),
+              backgroundColor: kAccentColor,
               padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
             ),
           ),
