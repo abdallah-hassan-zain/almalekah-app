@@ -24,9 +24,13 @@ on:
       brand_color:
         description: "لون المتجر Hex (اختياري)"
         required: false
-        default: "#AED8E0"
+        default: "#C9949F"
       icon_url:
-        description: "رابط صورة اللوجو PNG مربع 1024×1024 (اختياري)"
+        description: "رابط صورة اللوجو (أي مقاس، PNG/JPG/WEBP) - اختياري"
+        required: false
+        default: ""
+      whatsapp:
+        description: "رقم الواتساب بالكود الدولي، مثال 966537711129 (فاضي = من غير زرار واتساب)"
         required: false
         default: ""
   push:
@@ -36,10 +40,12 @@ permissions:
   contents: write
 
 env:
-  STORE_URL: ${{ inputs.store_url || 'https://almalekah-1999.com/' }}
+  # القيم الافتراضية (لما البناء يشتغل لوحده بعد أي تعديل في الكود)
+  STORE_URL: ${{ inputs.store_url || 'https://almalekah.com.sa/' }}
   APP_NAME: ${{ inputs.app_name || 'متجر الملكة' }}
-  BRAND_COLOR: ${{ inputs.brand_color || '#AED8E0' }}
-  ICON_URL: ${{ inputs.icon_url || '' }}
+  BRAND_COLOR: ${{ inputs.brand_color || '#C9949F' }}
+  ICON_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.icon_url || (github.event_name != 'workflow_dispatch' && 'https://cdn.files.salla.network/other/1321052549/8bc00d99-a44a-41a9-9ae9-05fd0710cea6-standard.webp' || '') }}
+  WHATSAPP: ${{ github.event_name == 'workflow_dispatch' && inputs.whatsapp || (github.event_name != 'workflow_dispatch' && '966537711129' || '') }}
   BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:
@@ -84,14 +90,16 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
-      - name: Download logo (if a link was given)
-        if: env.ICON_URL != ''
-        run: |
-          mkdir -p assets
-          curl -fsSL "$ICON_URL" -o assets/icon.png
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-      - name: App icon & splash (if assets/icon.png exists)
+      - name: Logo → app icon + splash screen
         run: |
+          if [ -n "$ICON_URL" ]; then
+            pip install --quiet pillow
+            python tool/make_icon.py "$ICON_URL"
+          fi
           if [ -f assets/icon.png ]; then
             dart run flutter_launcher_icons
             dart run flutter_native_splash:create
@@ -100,9 +108,9 @@ jobs:
       - name: Build APK + AAB
         run: |
           flutter build apk --release --build-number=$BUILD_NUMBER \
-            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR"
+            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR" --dart-define=WHATSAPP="$WHATSAPP"
           flutter build appbundle --release --build-number=$BUILD_NUMBER \
-            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR"
+            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR" --dart-define=WHATSAPP="$WHATSAPP"
           cp build/app/outputs/flutter-apk/app-release.apk "$SLUG.apk"
           cp build/app/outputs/bundle/release/app-release.aab "$SLUG.aab"
 
@@ -151,14 +159,16 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
-      - name: Download logo (if a link was given)
-        if: env.ICON_URL != ''
-        run: |
-          mkdir -p assets
-          curl -fsSL "$ICON_URL" -o assets/icon.png
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-      - name: App icon & splash (if assets/icon.png exists)
+      - name: Logo → app icon + splash screen
         run: |
+          if [ -n "$ICON_URL" ]; then
+            pip install --quiet pillow
+            python tool/make_icon.py "$ICON_URL"
+          fi
           if [ -f assets/icon.png ]; then
             dart run flutter_launcher_icons
             dart run flutter_native_splash:create
@@ -167,7 +177,7 @@ jobs:
       - name: Build iOS (check, no signing)
         run: |
           flutter build ios --release --no-codesign --build-number=$BUILD_NUMBER \
-            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR"
+            --dart-define=STORE_URL="$STORE_URL" --dart-define=APP_NAME="$APP_NAME" --dart-define=BRAND_COLOR="$BRAND_COLOR" --dart-define=WHATSAPP="$WHATSAPP"
 
       - name: Sign and upload to TestFlight (if the Apple secrets are set)
         if: env.ASC_KEY_P8 != '' && env.APPLE_TEAM_ID != ''
