@@ -1,5 +1,5 @@
 name: almalekah
-description: "تطبيق متجر الملكة - almalekah-1999.com"
+description: "قالب تطبيق متجر (WebView + خصائص Native)"
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -13,6 +13,9 @@ dependencies:
   webview_flutter_android: ^4.3.0
   webview_flutter_wkwebview: ^3.18.0
   url_launcher: ^6.3.1
+  share_plus: ^10.1.4
+  in_app_review: ^2.0.10
+  shared_preferences: ^2.3.3
 
 dev_dependencies:
   flutter_test:
@@ -23,23 +26,25 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/
 
 # ---------- أيقونة التطبيق ----------
-# حط اللوجو مربع 1024x1024 بصيغة PNG في assets/icon.png
-# وبعدين شغّل: dart run flutter_launcher_icons
+# الصور دي بيعملها tool/make_icon.py من رابط اللوجو أوتوماتيك
+# وبعدين: dart run flutter_launcher_icons
 flutter_launcher_icons:
   android: true
   ios: true
   image_path: "assets/icon.png"
   remove_alpha_ios: true
-  adaptive_icon_background: "#AED8E0"
-  adaptive_icon_foreground: "assets/icon.png"
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/icon_fg.png"
 
 # ---------- شاشة البداية ----------
-# بعد ما تحط اللوجو شغّل: dart run flutter_native_splash:create
+# dart run flutter_native_splash:create
 flutter_native_splash:
-  color: "#AED8E0"
-  image: "assets/icon.png"
+  color: "#FFFFFF"
+  image: "assets/splash.png"
   android_12:
-    color: "#AED8E0"
-    image: "assets/icon.png"
+    color: "#FFFFFF"
+    image: "assets/splash_android12.png"
