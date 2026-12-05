@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:in_app_review/in_app_review.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -13,7 +16,7 @@ import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 /// رابط المتجر
 const String kHomeUrl = String.fromEnvironment(
   'STORE_URL',
-  defaultValue: 'https://almalekah-1999.com/',
+  defaultValue: 'https://almalekah.com.sa/',
 );
 
 /// اسم التطبيق
@@ -25,14 +28,43 @@ const String kAppName = String.fromEnvironment(
 /// لون المتجر (Hex)
 const String kBrandHex = String.fromEnvironment(
   'BRAND_COLOR',
-  defaultValue: '#AED8E0',
+  defaultValue: '#C9949F',
+);
+
+/// رقم الواتساب بالكود الدولي من غير + (فاضي = من غير زرار واتساب)
+const String kWhatsApp = String.fromEnvironment(
+  'WHATSAPP',
+  defaultValue: '966537711129',
+);
+
+/// الشريط السفلي (true / false)
+const String kBottomNav = String.fromEnvironment(
+  'BOTTOM_NAV',
+  defaultValue: 'true',
 );
 // ======================================================
+
+/// صفحات الشريط السفلي (مسارات سلة القياسية)
+class NavTab {
+  const NavTab(this.label, this.icon, this.selectedIcon, this.path);
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+  final String path;
+}
+
+const List<NavTab> kTabs = [
+  NavTab('الرئيسية', Icons.home_outlined, Icons.home_rounded, '/'),
+  NavTab('المنتجات', Icons.grid_view_outlined, Icons.grid_view_rounded, '/products'),
+  NavTab('السلة', Icons.shopping_bag_outlined, Icons.shopping_bag_rounded, '/cart'),
+  NavTab('المفضلة', Icons.favorite_border_rounded, Icons.favorite_rounded, '/wishlist'),
+  NavTab('حسابي', Icons.person_outline_rounded, Icons.person_rounded, '/profile'),
+];
 
 Color _parseHex(String hex) {
   var h = hex.trim().replaceAll('#', '');
   if (h.length == 6) h = 'FF$h';
-  return Color(int.tryParse(h, radix: 16) ?? 0xFFAED8E0);
+  return Color(int.tryParse(h, radix: 16) ?? 0xFFC9949F);
 }
 
 final Color kBrandColor = _parseHex(kBrandHex);
@@ -43,8 +75,9 @@ final Color kAccentColor = () {
   return hsl.withLightness((hsl.lightness * 0.6).clamp(0.0, 1.0)).toColor();
 }();
 
-/// لون أيقونات شريط الحالة حسب فتاحة لون المتجر
+/// لون الكلام والأيقونات فوق لون المتجر
 final bool kBrandIsLight = kBrandColor.computeLuminance() > 0.5;
+final Color kOnBrand = kBrandIsLight ? Colors.black87 : Colors.white;
 
 /// المواقع دي تفتح في تطبيقاتها برا (واتساب، انستجرام، ...)
 const List<String> kExternalHosts = [
@@ -79,11 +112,11 @@ void main() {
     statusBarIconBrightness: kBrandIsLight ? Brightness.dark : Brightness.light,
     statusBarBrightness: kBrandIsLight ? Brightness.light : Brightness.dark,
   ));
-  runApp(const AlmalekahApp());
+  runApp(const StoreApp());
 }
 
-class AlmalekahApp extends StatelessWidget {
-  const AlmalekahApp({super.key});
+class StoreApp extends StatelessWidget {
+  const StoreApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -110,15 +143,20 @@ class StorePage extends StatefulWidget {
 
 class _StorePageState extends State<StorePage> {
   late final WebViewController _controller;
+  final Uri _home = Uri.parse(kHomeUrl);
   int _progress = 0;
   bool _hasError = false;
   bool _firstLoadDone = false;
+  bool _canGoBack = false;
+  int _tab = 0;
+  String _currentUrl = kHomeUrl;
+
+  bool get _showBottomNav => kBottomNav.toLowerCase() != 'false';
 
   @override
   void initState() {
     super.initState();
 
-    // إعدادات خاصة بكل منصة
     late final PlatformWebViewControllerCreationParams params;
     if (WebViewPlatform.instance is WebKitWebViewPlatform) {
       params = WebKitWebViewControllerCreationParams(
@@ -135,13 +173,24 @@ class _StorePageState extends State<StorePage> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (p) => setState(() => _progress = p),
-          onPageStarted: (_) => setState(() => _hasError = false),
-          onPageFinished: (_) => setState(() {
-            _progress = 100;
-            _firstLoadDone = true;
-          }),
+          onPageStarted: (url) {
+            setState(() => _hasError = false);
+            _onUrl(url);
+          },
+          onPageFinished: (url) async {
+            final back = await _controller.canGoBack();
+            if (!mounted) return;
+            setState(() {
+              _progress = 100;
+              _firstLoadDone = true;
+              _canGoBack = back;
+            });
+            _onUrl(url);
+          },
+          onUrlChange: (change) {
+            if (change.url != null) _onUrl(change.url!);
+          },
           onWebResourceError: (error) {
-            // نعرض شاشة الخطأ بس لو الصفحة نفسها فشلت (مش صورة أو ملف صغير)
             if (error.isForMainFrame ?? true) {
               setState(() => _hasError = true);
             }
@@ -149,41 +198,65 @@ class _StorePageState extends State<StorePage> {
           onNavigationRequest: _handleNavigation,
         ),
       )
-      ..loadRequest(Uri.parse(kHomeUrl));
+      ..loadRequest(_home);
 
-    // آيفون: السحب من طرف الشاشة للرجوع
     if (controller.platform is WebKitWebViewController) {
       (controller.platform as WebKitWebViewController)
           .setAllowsBackForwardNavigationGestures(true);
     }
-
-    // أندرويد: منع التكبير بالضغط المزدوج وتشغيل الفيديو تلقائي
     if (controller.platform is AndroidWebViewController) {
-      final android = controller.platform as AndroidWebViewController;
-      android.setMediaPlaybackRequiresUserGesture(false);
+      (controller.platform as AndroidWebViewController)
+          .setMediaPlaybackRequiresUserGesture(false);
     }
 
     _controller = controller;
+    _maybeAskForReview();
   }
 
-  /// يقرر اللينك يفتح جوه التطبيق ولا برا
+  // ---------------- التنقل ----------------
+
+  /// يحدد أنهي زرار في الشريط السفلي يتلوّن حسب الصفحة الحالية
+  void _onUrl(String url) {
+    _currentUrl = url;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host != _home.host) return;
+    var path = Uri.decodeComponent(uri.path);
+    if (path.isEmpty) path = '/';
+    var index = -1;
+    for (var i = kTabs.length - 1; i >= 0; i--) {
+      final p = kTabs[i].path;
+      if (p == '/' ? path == '/' : path.startsWith(p)) {
+        index = i;
+        break;
+      }
+    }
+    // صفحات الحساب في سلة بتبدأ بـ /account
+    if (path.startsWith('/account/wishlist')) index = 3;
+    if (index == -1 && path.startsWith('/account')) index = 4;
+    if (index != -1 && index != _tab && mounted) setState(() => _tab = index);
+  }
+
+  void _openTab(int i) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _tab = i;
+      _hasError = false;
+    });
+    _controller.loadRequest(_home.resolve(kTabs[i].path));
+  }
+
   Future<NavigationDecision> _handleNavigation(NavigationRequest request) async {
     final uri = Uri.tryParse(request.url);
     if (uri == null) return NavigationDecision.prevent;
 
-    // tel: mailto: whatsapp: intent: ... → تطبيق خارجي
     if (uri.scheme != 'http' && uri.scheme != 'https') {
       await _openExternal(uri);
       return NavigationDecision.prevent;
     }
-
-    // واتساب والسوشيال → تطبيقاتهم
     if (kExternalHosts.contains(uri.host.toLowerCase())) {
       await _openExternal(uri);
       return NavigationDecision.prevent;
     }
-
-    // أي حاجة تانية (المتجر، سلة، بوابات الدفع) → جوه التطبيق
     return NavigationDecision.navigate;
   }
 
@@ -200,24 +273,86 @@ class _StorePageState extends State<StorePage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  // ---------------- أزرار الشريط العلوي ----------------
+
   Future<void> _reload() async {
+    HapticFeedback.lightImpact();
     setState(() {
       _hasError = false;
       _progress = 0;
     });
     final current = await _controller.currentUrl();
     if (current == null || current == 'about:blank') {
-      await _controller.loadRequest(Uri.parse(kHomeUrl));
+      await _controller.loadRequest(_home);
     } else {
       await _controller.reload();
     }
   }
 
+  Future<void> _share() async {
+    HapticFeedback.lightImpact();
+    final url = await _controller.currentUrl() ?? _currentUrl;
+    final title = await _controller.getTitle();
+    final text = (title != null && title.isNotEmpty) ? '$title\n$url' : url;
+    if (!mounted) return;
+    // الآيباد محتاج مكان يطلع منه شباك المشاركة
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box == null
+        ? null
+        : Rect.fromLTWH(box.size.width - 60, 0, 48, kToolbarHeight + 40);
+    await Share.share(text, subject: title ?? kAppName, sharePositionOrigin: origin);
+  }
+
+  Future<void> _search() async {
+    final query = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => const _SearchSheet(),
+    );
+    if (query == null || query.trim().isEmpty) return;
+    await _controller.loadRequest(
+      _home.resolve('/search').replace(queryParameters: {'q': query.trim()}),
+    );
+  }
+
+  Future<void> _openWhatsApp() async {
+    HapticFeedback.lightImpact();
+    final number = kWhatsApp.replaceAll(RegExp(r'[^0-9]'), '');
+    await _openExternal(Uri.parse('https://wa.me/$number'));
+  }
+
+  Future<void> _goBack() async {
+    if (await _controller.canGoBack()) {
+      await _controller.goBack();
+    }
+  }
+
+  // ---------------- طلب تقييم التطبيق ----------------
+
+  /// بعد ما العميل يفتح التطبيق 5 مرات، بيظهر له طلب التقييم الرسمي مرة واحدة
+  Future<void> _maybeAskForReview() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final opens = (prefs.getInt('opens') ?? 0) + 1;
+      await prefs.setInt('opens', opens);
+      if (opens == 5 && !(prefs.getBool('review_asked') ?? false)) {
+        final review = InAppReview.instance;
+        if (await review.isAvailable()) {
+          await Future.delayed(const Duration(seconds: 20));
+          await review.requestReview();
+          await prefs.setBool('review_asked', true);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // ---------------- الشاشة ----------------
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
-      // زرار الرجوع في أندرويد: يرجع صفحة في الموقع بدل ما يقفل التطبيق
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
         if (await _controller.canGoBack()) {
@@ -227,43 +362,205 @@ class _StorePageState extends State<StorePage> {
         }
       },
       child: Scaffold(
-        backgroundColor: kBrandColor,
-        body: SafeArea(
-          bottom: false,
-          child: Container(
-            color: Colors.white,
-            child: Stack(
-              children: [
-                WebViewWidget(controller: _controller),
-
-                // شريط التحميل فوق
-                if (_progress < 100 && !_hasError)
-                  LinearProgressIndicator(
-                    value: _progress / 100,
-                    minHeight: 3,
-                    backgroundColor: Colors.transparent,
-                    color: kAccentColor,
-                  ),
-
-                // أول تحميل: شاشة بلون المتجر
-                if (!_firstLoadDone && !_hasError)
-                  Container(
-                    color: kBrandColor,
-                    alignment: Alignment.center,
-                    child: const CircularProgressIndicator(color: Colors.white),
-                  ),
-
-                // مفيش نت أو الموقع مش راد
-                if (_hasError) _OfflineView(onRetry: _reload),
-              ],
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          backgroundColor: kBrandColor,
+          foregroundColor: kOnBrand,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          centerTitle: true,
+          systemOverlayStyle: SystemUiOverlayStyle(
+            statusBarColor: kBrandColor,
+            statusBarIconBrightness:
+                kBrandIsLight ? Brightness.dark : Brightness.light,
+            statusBarBrightness:
+                kBrandIsLight ? Brightness.light : Brightness.dark,
+          ),
+          leading: _canGoBack
+              ? IconButton(
+                  tooltip: 'رجوع',
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: _goBack,
+                )
+              : IconButton(
+                  tooltip: 'بحث',
+                  icon: const Icon(Icons.search_rounded),
+                  onPressed: _search,
+                ),
+          title: Text(
+            kAppName,
+            style: TextStyle(
+              color: kOnBrand,
+              fontWeight: FontWeight.bold,
+              fontSize: 18,
+            ),
+          ),
+          actions: [
+            if (_canGoBack)
+              IconButton(
+                tooltip: 'بحث',
+                icon: const Icon(Icons.search_rounded),
+                onPressed: _search,
+              ),
+            IconButton(
+              tooltip: 'مشاركة',
+              icon: const Icon(Icons.ios_share_rounded),
+              onPressed: _share,
+            ),
+            IconButton(
+              tooltip: 'تحديث',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _reload,
+            ),
+          ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(3),
+            child: SizedBox(
+              height: 3,
+              child: (_progress < 100 && !_hasError)
+                  ? LinearProgressIndicator(
+                      value: _progress / 100,
+                      backgroundColor: Colors.transparent,
+                      color: kAccentColor,
+                    )
+                  : null,
             ),
           ),
         ),
+        body: Stack(
+          children: [
+            WebViewWidget(controller: _controller),
+            if (!_firstLoadDone && !_hasError) const _LoadingView(),
+            if (_hasError) _OfflineView(onRetry: _reload),
+          ],
+        ),
+        floatingActionButton: kWhatsApp.isEmpty
+            ? null
+            : FloatingActionButton(
+                tooltip: 'واتساب',
+                onPressed: _openWhatsApp,
+                backgroundColor: const Color(0xFF25D366),
+                foregroundColor: Colors.white,
+                shape: const CircleBorder(),
+                child: const Icon(Icons.chat_rounded),
+              ),
+        bottomNavigationBar: _showBottomNav
+            ? NavigationBar(
+                selectedIndex: _tab,
+                onDestinationSelected: _openTab,
+                backgroundColor: Colors.white,
+                indicatorColor: kBrandColor.withValues(alpha: 0.35),
+                height: 64,
+                labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+                destinations: [
+                  for (final t in kTabs)
+                    NavigationDestination(
+                      icon: Icon(t.icon),
+                      selectedIcon: Icon(t.selectedIcon, color: kAccentColor),
+                      label: t.label,
+                    ),
+                ],
+              )
+            : null,
       ),
     );
   }
 }
 
+/// شاشة التحميل: لوجو المتجر على خلفية بيضا
+class _LoadingView extends StatelessWidget {
+  const _LoadingView();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Colors.white,
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Image.asset(
+            'assets/splash.png',
+            width: 180,
+            height: 180,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 28),
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(strokeWidth: 3, color: kAccentColor),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// شاشة البحث
+class _SearchSheet extends StatefulWidget {
+  const _SearchSheet();
+
+  @override
+  State<_SearchSheet> createState() => _SearchSheetState();
+}
+
+class _SearchSheetState extends State<_SearchSheet> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+          20, 0, 20, MediaQuery.of(context).viewInsets.bottom + 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'ابحث في المتجر',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _text,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (v) => Navigator.pop(context, v),
+            decoration: InputDecoration(
+              hintText: 'اكتب اسم المنتج...',
+              prefixIcon: const Icon(Icons.search_rounded),
+              filled: true,
+              fillColor: kBrandColor.withValues(alpha: 0.12),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, _text.text),
+            style: FilledButton.styleFrom(
+              backgroundColor: kAccentColor,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+            child: const Text('بحث'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// شاشة "لا يوجد اتصال"
 class _OfflineView extends StatelessWidget {
   const _OfflineView({required this.onRetry});
   final VoidCallback onRetry;
