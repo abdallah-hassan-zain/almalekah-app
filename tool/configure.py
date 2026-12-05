@@ -18,6 +18,8 @@ if not color.startswith("#"):
 host = urlparse(store_url).hostname or "store"
 host = re.sub(r"^www\.", "", host.lower())
 parts = host.split(".")
+if len(parts) > 2 and parts[-2] in ("com", "net", "org", "co", "edu", "gov"):
+    parts = parts[:-1]  # almalekah.com.sa -> almalekah.com
 base = ".".join(parts[:-1]) if len(parts) > 1 else host
 slug = re.sub(r"[^a-z0-9]", "", base) or "store"
 if slug[0].isdigit():
@@ -57,6 +59,9 @@ edit("ios/Runner.xcodeproj/project.pbxproj",
 
 # لون شاشة البداية والأيقونة
 edit("pubspec.yaml", lambda s: s.replace("#AED8E0", color.upper()))
+
+# فولدر الصور لازم يكون موجود حتى لو مفيش لوجو
+os.makedirs("assets", exist_ok=True)
 
 env_file = os.environ.get("GITHUB_ENV")
 if env_file:
