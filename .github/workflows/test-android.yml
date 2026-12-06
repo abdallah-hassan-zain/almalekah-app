@@ -1,0 +1,77 @@
+name: Test App (Android emulator)
+
+# بيجرّب التطبيق على موبايل أندرويد وهمي كأنه عميل، وبيحفظ صورة لكل خطوة
+# في فرع اسمه test-screenshots (افتحه من GitHub عشان تشوف الصور).
+
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "اسم التطبيق في Releases (مثال: almalekah)"
+        required: false
+        default: "almalekah"
+  workflow_run:
+    workflows: ["Build App"]
+    types: [completed]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SLUG: ${{ inputs.slug || 'almalekah' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the app from Releases
+        run: gh release download "$SLUG" -p "$SLUG.apk" -O app.apk --clobber
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run customer test on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tool/ui_test.sh
+
+      - name: Save screenshots to the test-screenshots branch
+        if: always()
+        run: |
+          cd shots || exit 0
+          {
+            echo "# صور تجربة التطبيق ($SLUG)"
+            echo
+            echo "آخر تجربة: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo
+            echo '```'
+            cat log.txt 2>/dev/null
+            echo '```'
+            for f in *.png; do echo "### $f"; echo "<img src=\"$f\" width=\"320\">"; echo; done
+          } > README.md
+          git init -q
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout -q -b test-screenshots
+          git add -A
+          git commit -qm "Test screenshots for $SLUG"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" test-screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-screenshots
+          path: shots
