@@ -12,7 +12,7 @@ S() { ANR; $UI shot "$1"; }
 
 # أماكن الأزرار (Pixel 6)
 NAV_Y=2257; HOME_X=972; PRODUCTS_X=753; CART_X=538; WISH_X=323; ACCOUNT_X=108
-TOP_Y=201; SEARCH_X=1004; SHARE_X=188; REFRESH_X=63
+TOP_Y=201; SEARCH_X=313; SHARE_X=188; REFRESH_X=63
 
 adb install -r app.apk
 PKG=$(adb shell pm list packages | tr -d '\r' | grep -o 'com\.storeapp\.[a-z0-9]*' | head -1)
@@ -33,7 +33,8 @@ adb shell input swipe 540 1700 540 900 400; W 4; S 05_products_scrolled
 
 # السلة
 T $CART_X $NAV_Y "tab cart"; W 20; S 06_cart
-adb shell input swipe 540 1700 540 600 400; W 4; S 07_cart_scrolled
+T 540 1378 "complete order (checkout)"; W 25; S 07_checkout
+adb shell input swipe 540 1700 540 900 400; W 4; S 07b_checkout_scrolled
 
 # المفضلة وحسابي (تسجيل الدخول)
 T $WISH_X $NAV_Y "tab wishlist"; W 20; S 08_wishlist
@@ -49,13 +50,14 @@ T $SHARE_X $TOP_Y "share"; W 6; S 12_share_sheet
 adb shell input keyevent 4; W 3
 
 # زرار الرجوع
+T $HOME_X $NAV_Y "tab home"; W 15
 T $PRODUCTS_X $NAV_Y "tab products"; W 15
 adb shell input keyevent 4; W 10; S 13_after_back
 
 # من غير إنترنت ثم رجوع النت
 adb shell svc wifi disable; adb shell svc data disable; W 3
 T $REFRESH_X $TOP_Y "refresh (offline)"; W 12; S 14_offline
-adb shell svc wifi enable; adb shell svc data enable; W 8
+adb shell svc wifi enable; adb shell svc data enable; W 20
 T 540 1460 "retry"; W 20; S 15_back_online
 
 echo "pid: $(adb shell pidof $PKG)" | tee -a $SHOTS_DIR/log.txt
