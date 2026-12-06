@@ -14,10 +14,21 @@ echo "Package: $PKG" | tee -a $SHOTS_DIR/log.txt
 adb shell wm size | tee -a $SHOTS_DIR/log.txt
 
 # 1) فتح التطبيق
-adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+adb logcat -c
+ACT=$(adb shell cmd package resolve-activity --brief "$PKG" | tr -d '\r' | tail -1)
+echo "Activity: $ACT" | tee -a $SHOTS_DIR/log.txt
+adb shell am start -W -n "$ACT" | tee -a $SHOTS_DIR/log.txt
 W 4;  $UI shot 01_splash_loading
 W 25; $UI shot 02_home
 $UI dump 02_home
+echo "pid: $(adb shell pidof $PKG)" | tee -a $SHOTS_DIR/log.txt
+adb logcat -d -b crash > $SHOTS_DIR/crash_log.txt
+adb logcat -d -s flutter:V AndroidRuntime:E chromium:E cr_AwContents:E > $SHOTS_DIR/app_log.txt
+# لو التطبيق قفل، نجرّب نفتحه تاني
+if [ -z "$(adb shell pidof $PKG)" ]; then
+  echo "App not running, relaunching" | tee -a $SHOTS_DIR/log.txt
+  adb shell am start -W -n "$ACT"; W 25; $UI shot 02b_home_relaunch; $UI dump 02b_home
+fi
 
 # 2) المنتجات
 $UI tap "المنتجات"; W 15; $UI shot 03_products
@@ -77,3 +88,5 @@ adb shell svc wifi enable; adb shell svc data enable; W 6
 $UI tap "إعادة المحاولة"; W 15; $UI shot 17_back_online
 
 echo "Done" | tee -a $SHOTS_DIR/log.txt
+adb logcat -d -b crash > $SHOTS_DIR/crash_log_end.txt
+adb logcat -d -s flutter:V AndroidRuntime:E > $SHOTS_DIR/app_log_end.txt
