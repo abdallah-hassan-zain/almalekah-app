@@ -190,6 +190,10 @@ class _StorePageState extends State<StorePage> {
             });
             _onUrl(url);
             _injectAppStyles();
+            if (url.contains('intended_to=')) {
+              await Future.delayed(const Duration(milliseconds: 1200));
+              if (await _isGuest()) await _openLogin();
+            }
           },
           onUrlChange: (change) {
             if (change.url != null) _onUrl(change.url!);
@@ -254,13 +258,40 @@ class _StorePageState extends State<StorePage> {
     if (index != -1 && index != _tab && mounted) setState(() => _tab = index);
   }
 
-  void _openTab(int i) {
+  Future<void> _openTab(int i) async {
     HapticFeedback.selectionClick();
     setState(() {
       _tab = i;
       _hasError = false;
     });
-    _controller.loadRequest(_home.resolve(kTabs[i].path));
+    final path = kTabs[i].path;
+    // حسابي والمفضلة محتاجين تسجيل دخول: لو العميل زائر نفتح له نافذة الدخول على طول
+    if ((path == '/profile' || path == '/wishlist') && await _isGuest()) {
+      await _openLogin();
+      return;
+    }
+    await _controller.loadRequest(_home.resolve(path));
+  }
+
+  /// هل العميل مش مسجّل دخول؟ (متاجر سلة)
+  Future<bool> _isGuest() async {
+    try {
+      final r = await _controller.runJavaScriptReturningResult(
+        "(function(){try{return (window.salla&&salla.config.get('user.type'))||'unknown'}catch(e){return 'unknown'}})()",
+      );
+      return r.toString().contains('guest');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// يفتح نافذة تسجيل الدخول بتاعة سلة
+  Future<void> _openLogin() async {
+    try {
+      await _controller.runJavaScript(
+        "try{salla.event.dispatch('login::open')}catch(e){}",
+      );
+    } catch (_) {}
   }
 
   Future<NavigationDecision> _handleNavigation(NavigationRequest request) async {
@@ -474,17 +505,14 @@ class _StorePageState extends State<StorePage> {
             statusBarBrightness:
                 kBrandIsLight ? Brightness.light : Brightness.dark,
           ),
+          automaticallyImplyLeading: false,
           leading: _canGoBack
               ? IconButton(
                   tooltip: 'رجوع',
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: _goBack,
                 )
-              : IconButton(
-                  tooltip: 'بحث',
-                  icon: const Icon(Icons.search_rounded),
-                  onPressed: _search,
-                ),
+              : null,
           title: Text(
             kAppName,
             style: TextStyle(
@@ -494,8 +522,7 @@ class _StorePageState extends State<StorePage> {
             ),
           ),
           actions: [
-            if (_canGoBack)
-              IconButton(
+            IconButton(
                 tooltip: 'بحث',
                 icon: const Icon(Icons.search_rounded),
                 onPressed: _search,
