@@ -25,8 +25,7 @@ W 6;  S 01_loading
 W 30; S 02_home
 
 # إضافة أول منتج للسلة من الرئيسية
-T 793 1743 "add to cart (home card)"; W 8; S 03_after_add_to_cart
-adb shell input keyevent 4; W 3
+T 793 1743 "add to cart (home card)"; W 10; S 03_after_add_to_cart
 
 # المنتجات
 T $PRODUCTS_X $NAV_Y "tab products"; W 20; S 04_products
@@ -34,13 +33,11 @@ adb shell input swipe 540 1700 540 900 400; W 4; S 05_products_scrolled
 
 # السلة
 T $CART_X $NAV_Y "tab cart"; W 20; S 06_cart
-adb shell input swipe 540 1700 540 900 400; W 4; S 07_cart_scrolled
+adb shell input swipe 540 1700 540 600 400; W 4; S 07_cart_scrolled
 
 # المفضلة وحسابي (تسجيل الدخول)
 T $WISH_X $NAV_Y "tab wishlist"; W 20; S 08_wishlist
-adb shell input keyevent 4; W 6
 T $ACCOUNT_X $NAV_Y "tab account"; W 20; S 09_account
-adb shell input keyevent 4; W 6
 
 # البحث
 T $HOME_X $NAV_Y "tab home"; W 20
