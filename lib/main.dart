@@ -172,7 +172,10 @@ class _StorePageState extends State<StorePage> {
       ..setBackgroundColor(Colors.white)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onProgress: (p) => setState(() => _progress = p),
+          onProgress: (p) {
+            setState(() => _progress = p);
+            if (p > 30) _injectAppStyles();
+          },
           onPageStarted: (url) {
             setState(() => _hasError = false);
             _onUrl(url);
@@ -186,12 +189,21 @@ class _StorePageState extends State<StorePage> {
               _canGoBack = back;
             });
             _onUrl(url);
+            _injectAppStyles();
           },
           onUrlChange: (change) {
             if (change.url != null) _onUrl(change.url!);
           },
           onWebResourceError: (error) {
-            if (error.isForMainFrame ?? true) {
+            // شاشة "مفيش إنترنت" تظهر بس لو الصفحة نفسها فشلت بسبب الاتصال
+            if (error.isForMainFrame == false) return;
+            const offlineTypes = {
+              WebResourceErrorType.hostLookup,
+              WebResourceErrorType.connect,
+              WebResourceErrorType.timeout,
+              WebResourceErrorType.io,
+            };
+            if (offlineTypes.contains(error.errorType)) {
               setState(() => _hasError = true);
             }
           },
@@ -205,8 +217,14 @@ class _StorePageState extends State<StorePage> {
           .setAllowsBackForwardNavigationGestures(true);
     }
     if (controller.platform is AndroidWebViewController) {
-      (controller.platform as AndroidWebViewController)
-          .setMediaPlaybackRequiresUserGesture(false);
+      final android = controller.platform as AndroidWebViewController;
+      android.setMediaPlaybackRequiresUserGesture(false);
+      // تسجيل الدخول في سلة بيتم من accounts.salla.com جوه الصفحة،
+      // وأندرويد بيقفل الكوكيز بتاعته افتراضيًا، فلازم نسمح بيها
+      final cookies = WebViewCookieManager().platform;
+      if (cookies is AndroidWebViewCookieManager) {
+        cookies.setAcceptThirdPartyCookies(android, true);
+      }
     }
 
     _controller = controller;
@@ -246,18 +264,98 @@ class _StorePageState extends State<StorePage> {
   }
 
   Future<NavigationDecision> _handleNavigation(NavigationRequest request) async {
-    final uri = Uri.tryParse(request.url);
-    if (uri == null) return NavigationDecision.prevent;
+    // الإطارات الداخلية (تسجيل الدخول، الدفع، التحقق) تشتغل زي ما هي
+    if (!request.isMainFrame) return NavigationDecision.navigate;
 
-    if (uri.scheme != 'http' && uri.scheme != 'https') {
+    final url = request.url;
+    final uri = Uri.tryParse(url);
+    if (uri == null) return NavigationDecision.navigate;
+    final scheme = uri.scheme.toLowerCase();
+
+    // صفحات داخلية في المتصفح
+    if (const {'about', 'data', 'blob', 'javascript'}.contains(scheme)) {
+      return NavigationDecision.navigate;
+    }
+
+    // لينكات أندرويد intent:// (تمارا، تابي، STC Pay، ...)
+    if (scheme == 'intent') {
+      await _openIntent(url);
+      return NavigationDecision.prevent;
+    }
+
+    // tel: mailto: whatsapp: sms: وأي تطبيق تاني
+    if (scheme != 'http' && scheme != 'https') {
       await _openExternal(uri);
       return NavigationDecision.prevent;
     }
+
+    // واتساب والسوشيال → تطبيقاتهم
     if (kExternalHosts.contains(uri.host.toLowerCase())) {
       await _openExternal(uri);
       return NavigationDecision.prevent;
     }
+
+    // المتجر وصفحات الدفع → جوه التطبيق
     return NavigationDecision.navigate;
+  }
+
+  /// intent://...#Intent;scheme=x;package=y;S.browser_fallback_url=z;end
+  Future<void> _openIntent(String url) async {
+    final hash = url.indexOf('#Intent;');
+    final params = <String, String>{};
+    if (hash != -1) {
+      for (final part in url.substring(hash + 8).split(';')) {
+        final eq = part.indexOf('=');
+        if (eq > 0) params[part.substring(0, eq)] = part.substring(eq + 1);
+      }
+    }
+    final body = url.substring(9, hash == -1 ? url.length : hash);
+
+    final appScheme = params['scheme'];
+    if (appScheme != null) {
+      final target = Uri.tryParse('$appScheme://$body');
+      if (target != null) {
+        try {
+          if (await launchUrl(target, mode: LaunchMode.externalNonBrowserApplication)) {
+            return;
+          }
+        } catch (_) {}
+      }
+    }
+
+    final fallback = params['S.browser_fallback_url'];
+    if (fallback != null) {
+      await _controller.loadRequest(Uri.parse(Uri.decodeComponent(fallback)));
+      return;
+    }
+
+    final pkg = params['package'];
+    if (pkg != null) {
+      await _openExternal(Uri.parse('market://details?id=$pkg'));
+    }
+  }
+
+  /// بنخفي الشريط السفلي وزرار الواتساب بتوع الموقع،
+  /// لأن التطبيق فيه نسخة Native منهم
+  Future<void> _injectAppStyles() async {
+    final uri = Uri.tryParse(_currentUrl);
+    if (uri == null || uri.host != _home.host) return;
+    // صفحة الدفع نسيبها زي ما هي (عشان Apple Pay يفضل شغال على الآيفون)
+    if (uri.path.contains('checkout')) return;
+    final hideWhatsApp = kWhatsApp.isNotEmpty && _showBottomNav;
+    final css = [
+      if (_showBottomNav) '.mobile-bottom-bar{display:none!important}',
+      if (_showBottomNav) 'body{padding-bottom:0!important}',
+      if (hideWhatsApp) '.whatsapp-container{display:none!important}',
+    ].join();
+    if (css.isEmpty) return;
+    try {
+      await _controller.runJavaScript(
+        "(function(){if(document.getElementById('app-native-style'))return;"
+        "var s=document.createElement('style');s.id='app-native-style';"
+        "s.textContent='$css';(document.head||document.documentElement).appendChild(s);})();",
+      );
+    } catch (_) {}
   }
 
   Future<void> _openExternal(Uri uri) async {
@@ -436,13 +534,16 @@ class _StorePageState extends State<StorePage> {
         ),
         floatingActionButton: kWhatsApp.isEmpty
             ? null
-            : FloatingActionButton(
+            : Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: FloatingActionButton(
                 tooltip: 'واتساب',
                 onPressed: _openWhatsApp,
                 backgroundColor: const Color(0xFF25D366),
                 foregroundColor: Colors.white,
                 shape: const CircleBorder(),
                 child: const Icon(Icons.chat_rounded),
+                ),
               ),
         bottomNavigationBar: _showBottomNav
             ? NavigationBar(
