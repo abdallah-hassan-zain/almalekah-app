@@ -14,6 +14,9 @@ S() { ANR; $UI shot "$1"; }
 NAV_Y=2257; HOME_X=972; PRODUCTS_X=753; CART_X=538; WISH_X=323; ACCOUNT_X=108
 TOP_Y=201; SEARCH_X=313; SHARE_X=188; REFRESH_X=63
 
+adb shell settings put secure assistant "" 2>/dev/null
+adb shell settings put secure voice_interaction_service "" 2>/dev/null
+adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
 adb install -r app.apk
 PKG=$(adb shell pm list packages | tr -d '\r' | grep -o 'com\.storeapp\.[a-z0-9]*' | head -1)
 echo "Package: $PKG" | tee -a $SHOTS_DIR/log.txt
